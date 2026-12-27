@@ -40,6 +40,7 @@ class CreateActivity : AppCompatActivity() {
   companion object {
     private const val TAG = "CreateActivity"
     private const val PICK_PHOTO_CODE = 655
+    private val GAME_NAME_REGEX = Regex("^[A-Za-z0-9_-]{3,14}$")
   }
 
   private lateinit var rvImagePicker: RecyclerView
@@ -66,7 +67,8 @@ class CreateActivity : AppCompatActivity() {
     pbUploading = findViewById(R.id.pbUploading)
 
     supportActionBar?.setDisplayHomeAsUpEnabled(true)
-    boardSize = intent.getSerializableExtra(EXTRA_BOARD_SIZE) as BoardSize
+    // Safe cast: a missing/wrong extra must not crash the activity.
+    boardSize = intent.getSerializableExtra(EXTRA_BOARD_SIZE) as? BoardSize ?: run { finish(); return }
     numImagesRequired = boardSize.getNumPairs()
     supportActionBar?.title = "Choose pics (0 / $numImagesRequired)"
 
@@ -110,7 +112,7 @@ class CreateActivity : AppCompatActivity() {
     val selectedUri = data.data
     val clipData = data.clipData
     if (clipData != null) {
-      Log.i(TAG, "clipData numImages ${clipData.itemCount}: $clipData")
+      Log.i(TAG, "clipData numImages ${clipData.itemCount}")
       for (i in 0 until clipData.itemCount) {
         val clipItem = clipData.getItemAt(i)
         if (chosenImageUris.size < numImagesRequired) {
@@ -118,7 +120,7 @@ class CreateActivity : AppCompatActivity() {
         }
       }
     } else if (selectedUri != null) {
-      Log.i(TAG, "data: $selectedUri")
+      Log.i(TAG, "single image selected")
       chosenImageUris.add(selectedUri)
     }
     imagePickerAdapter.notifyDataSetChanged()
@@ -129,6 +131,13 @@ class CreateActivity : AppCompatActivity() {
   private fun saveDataToFirebase() {
     Log.i(TAG, "Going to save data to Firebase")
     val customGameName = etGameName.text.toString().trim()
+    // The name becomes a Firestore document id and a Storage path segment
+    // ("images/<name>/..."), so it must never contain '/', '.' or other
+    // path characters an attacker/user could use to write outside games/.
+    if (!GAME_NAME_REGEX.matches(customGameName)) {
+      Toast.makeText(this, "Game name must be 3-14 letters, numbers, '-' or '_'", Toast.LENGTH_SHORT).show()
+      return
+    }
     firebaseAnalytics.logEvent("creation_save_attempt") {
       param("game_name", customGameName)
     }
@@ -176,7 +185,7 @@ class CreateActivity : AppCompatActivity() {
           pbUploading.progress = uploadedImageUrls.size * 100 / chosenImageUris.size
           val downloadUrl = downloadUrlTask.result.toString()
           uploadedImageUrls.add(downloadUrl)
-          Log.i(TAG, "Finished uploading $photoUri, Num uploaded: ${uploadedImageUrls.size}")
+          Log.i(TAG, "Finished uploading image, Num uploaded: ${uploadedImageUrls.size}")
           if (uploadedImageUrls.size == chosenImageUris.size) {
             handleAllImagesUploaded(gameName, uploadedImageUrls)
           }
@@ -197,7 +206,7 @@ class CreateActivity : AppCompatActivity() {
         firebaseAnalytics.logEvent("creation_save_success") {
           param("game_name", gameName)
         }
-        Log.i(TAG, "Successfully created game $gameName")
+        Log.i(TAG, "Successfully created game")
         AlertDialog.Builder(this)
           .setTitle("Upload complete! Let's play your game '$gameName'")
           .setPositiveButton("OK") { _, _ ->
@@ -217,10 +226,14 @@ class CreateActivity : AppCompatActivity() {
       MediaStore.Images.Media.getBitmap(contentResolver, photoUri)
     }
     Log.i(TAG, "Original width ${originalBitmap.width} and height ${originalBitmap.height}")
-    val scaledBitmap = BitmapScaler.scaleToFitHeight(originalBitmap, remoteConfig.getLong("scaled_height").toInt())
+    // Clamp Remote Config values: a bad/misconfigured value (0, negative, huge)
+    // must not crash scaling or blow up memory.
+    val scaledHeight = remoteConfig.getLong("scaled_height").toInt().coerceIn(50, 2000)
+    val scaledBitmap = BitmapScaler.scaleToFitHeight(originalBitmap, scaledHeight)
     Log.i(TAG, "Scaled width ${scaledBitmap.width} and height ${scaledBitmap.height}")
     val byteOutputStream = ByteArrayOutputStream()
-    scaledBitmap.compress(Bitmap.CompressFormat.JPEG, remoteConfig.getLong("compress_quality").toInt(), byteOutputStream)
+    val compressQuality = remoteConfig.getLong("compress_quality").toInt().coerceIn(1, 100)
+    scaledBitmap.compress(Bitmap.CompressFormat.JPEG, compressQuality, byteOutputStream)
     return byteOutputStream.toByteArray()
   }
 
@@ -228,7 +241,7 @@ class CreateActivity : AppCompatActivity() {
     if (chosenImageUris.size != numImagesRequired) {
       return false
     }
-    if (etGameName.text.isBlank() || etGameName.text.length < 3) {
+    if (!GAME_NAME_REGEX.matches(etGameName.text.toString().trim())) {
       return false
     }
     return true
