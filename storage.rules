@@ -1,0 +1,19 @@
+rules_version = '2';
+// TEMPLATE — deploy in Firebase console (Storage > Rules) or via Firebase CLI.
+// Same caveat as firestore.rules: no auth in the app, so creation stays open,
+// but uploads are confined to images/<game>/, JPEG only, < 2 MB, and existing
+// files cannot be overwritten or deleted by strangers.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /images/{game}/{file} {
+      allow read: if true;
+      allow create: if game.matches('^[A-Za-z0-9_-]{3,14}$')
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/jpeg');
+      allow update, delete: if false;
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

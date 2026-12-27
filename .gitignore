@@ -12,3 +12,8 @@ local.properties
 .idea
 captures
 .externalNativeBuild
+
+# Signing keys — never commit
+*.jks
+*.keystore
+keystore.properties

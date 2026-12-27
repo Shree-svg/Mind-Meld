@@ -1,0 +1,23 @@
+rules_version = '2';
+// TEMPLATE — deploy in Firebase console (Firestore > Rules) or via Firebase CLI.
+// The app has no sign-in, so anyone can create a game; these rules at least
+// stop enumeration (list), overwriting and deleting existing games, which
+// open/test-mode rules (allow read, write: if true) permit to anyone who
+// extracts the project config from the APK. For real abuse protection add
+// Firebase Auth (even anonymous) + App Check and require request.auth != null.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /games/{game} {
+      allow get: if true;
+      allow list, update, delete: if false;
+      allow create: if game.matches('^[A-Za-z0-9_-]{3,14}$')
+        && request.resource.data.keys().hasOnly(['images'])
+        && request.resource.data.images is list
+        && request.resource.data.images.size() >= 4
+        && request.resource.data.images.size() <= 12;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
